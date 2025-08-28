@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calendario de Exámenes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .day-cell {
+            min-height: 80px;
+            padding: 8px;
+            position: relative;
+        }
+        .month-name {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #1f2937;
+            text-align: center;
+            margin-bottom: 1rem;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-4 sm:p-8">
+
+    <!-- Main Container -->
+    <div class="max-w-5xl mx-auto bg-white rounded-3xl shadow-xl overflow-hidden p-6 sm:p-10">
+
+        <!-- Header -->
+        <h1 class="text-3xl sm:text-4xl font-bold text-center text-gray-800 mb-6">
+            Calendario de Exámenes
+        </h1>
+
+        <!-- User ID Display -->
+        <div class="text-center text-sm text-gray-500 mb-6">
+            <span class="font-semibold">Tu ID de Usuario:</span> <span id="userIdDisplay" class="truncate inline-block max-w-full">Cargando...</span>
+        </div>
+
+        <!-- Add Test Form -->
+        <div class="mb-8 p-6 bg-blue-50 rounded-2xl border border-blue-200">
+            <h2 class="text-xl font-semibold text-gray-700 mb-4">Añadir Prueba</h2>
+            <form id="addTestForm" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <input type="text" id="testName" placeholder="Nombre de la Prueba" required
+                       class="col-span-1 sm:col-span-1 p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-300">
+                <input type="date" id="testDate" required
+                       class="col-span-1 sm:col-span-1 p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-300">
+                <button type="submit"
+                        class="col-span-1 sm:col-span-1 bg-blue-600 text-white font-bold py-3 px-6 rounded-xl hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition duration-300">
+                    Guardar Prueba
+                </button>
+            </form>
+        </div>
+
+        <!-- Calendar Section -->
+        <div id="multiMonthCalendar" class="bg-gray-50 rounded-2xl p-6 border border-gray-200 space-y-8">
+            <!-- Calendars will be generated here by JavaScript -->
+        </div>
+
+        <!-- Custom Message Box for errors or confirmations -->
+        <div id="messageBox" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden items-center justify-center p-4 z-50">
+            <div class="bg-white p-6 rounded-2xl shadow-2xl max-w-sm w-full text-center">
+                <p id="messageText" class="text-lg text-gray-800 font-semibold mb-4">Mensaje</p>
+                <button id="closeMessageBtn" class="bg-blue-600 text-white px-6 py-2 rounded-xl hover:bg-blue-700 transition duration-300">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase Scripts -->
+    <script type="module">
+        // Import necessary Firebase services
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, query, onSnapshot, addDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables for Firebase and App ID
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // UI Elements
+        const addTestForm = document.getElementById('addTestForm');
+        const testNameInput = document.getElementById('testName');
+        const testDateInput = document.getElementById('testDate');
+        const multiMonthCalendar = document.getElementById('multiMonthCalendar');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const messageBox = document.getElementById('messageBox');
+        const messageText = document.getElementById('messageText');
+        const closeMessageBtn = document.getElementById('closeMessageBtn');
+
+        // Initializing Firebase
+        let db, auth, userId;
+        let isAuthReady = false;
+
+        // Months array for display purposes
+        const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+
+        /**
+         * Displays a custom message box with the given text.
+         * @param {string} message - The message to display.
+         */
+        const showMessageBox = (message) => {
+            messageText.textContent = message;
+            messageBox.style.display = 'flex';
+        };
+
+        // Close message box event listener
+        closeMessageBtn.addEventListener('click', () => {
+            messageBox.style.display = 'none';
+        });
+
+        // Initialize Firebase and authenticate user
+        async function initializeAppAndAuth() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                // Sign in with custom token if available, otherwise sign in anonymously
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                userId = auth.currentUser.uid;
+                userIdDisplay.textContent = userId;
+                isAuthReady = true;
+
+                console.log("Firebase initialized and user authenticated.");
+                fetchTests();
+
+            } catch (error) {
+                console.error("Error during Firebase initialization or authentication:", error);
+                showMessageBox("Error al inicializar la aplicación. Inténtalo de nuevo.");
+            }
+        }
+
+        // Render the calendars for multiple months
+        function renderMultiMonthCalendar() {
+            multiMonthCalendar.innerHTML = '';
+            for (let monthIndex = 8; monthIndex <= 11; monthIndex++) { // September (8) to December (11)
+                const monthName = months[monthIndex];
+                const year = 2025;
+                const date = new Date(year, monthIndex, 1);
+                const firstDayOfMonth = date.getDay();
+                const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+
+                const monthContainer = document.createElement('div');
+                monthContainer.className = "mb-8";
+                monthContainer.innerHTML = `
+                    <h2 class="text-2xl font-bold text-gray-800 text-center mb-6">${monthName} ${year}</h2>
+                    <div class="calendar-grid text-center font-semibold text-gray-600 mb-2">
+                        <div>Dom</div>
+                        <div>Lun</div>
+                        <div>Mar</div>
+                        <div>Mié</div>
+                        <div>Jue</div>
+                        <div>Vie</div>
+                        <div>Sáb</div>
+                    </div>
+                    <div id="calendarGrid-${monthIndex}" class="calendar-grid"></div>
+                `;
+                multiMonthCalendar.appendChild(monthContainer);
+
+                const calendarGrid = document.getElementById(`calendarGrid-${monthIndex}`);
+
+                // Add empty cells for the first days of the week
+                for (let i = 0; i < firstDayOfMonth; i++) {
+                    const emptyCell = document.createElement('div');
+                    emptyCell.className = "day-cell";
+                    calendarGrid.appendChild(emptyCell);
+                }
+
+                // Add day cells for each day of the month
+                for (let day = 1; day <= daysInMonth; day++) {
+                    const dayCell = document.createElement('div');
+                    dayCell.className = "day-cell bg-white rounded-xl shadow p-2 flex flex-col justify-between transition-all duration-300 hover:scale-[1.02] hover:shadow-lg";
+                    dayCell.innerHTML = `<span class="font-bold text-lg text-gray-700">${day}</span>`;
+                    dayCell.dataset.date = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    
+                    const testsContainer = document.createElement('div');
+                    testsContainer.id = `tests-day-${day}-${monthIndex}`;
+                    testsContainer.className = "mt-1 space-y-1";
+                    dayCell.appendChild(testsContainer);
+
+                    calendarGrid.appendChild(dayCell);
+                }
+            }
+        }
+
+        // Add a test to Firestore
+        async function addTest(testName, testDate) {
+            if (!isAuthReady || !db) {
+                showMessageBox("La aplicación no está lista. Inténtalo de nuevo en un momento.");
+                return;
+            }
+            try {
+                await addDoc(collection(db, `artifacts/${appId}/users/${userId}/tests`), {
+                    name: testName,
+                    date: testDate,
+                    createdAt: new Date()
+                });
+                showMessageBox("Prueba guardada correctamente.");
+            } catch (e) {
+                console.error("Error adding document: ", e);
+                showMessageBox("Error al guardar la prueba. Inténtalo de nuevo.");
+            }
+        }
+
+        // Delete a test from Firestore
+        async function deleteTest(docId) {
+             if (!isAuthReady || !db) {
+                showMessageBox("La aplicación no está lista. Inténtalo de nuevo en un momento.");
+                return;
+            }
+            try {
+                await deleteDoc(doc(db, `artifacts/${appId}/users/${userId}/tests`, docId));
+                showMessageBox("Prueba eliminada.");
+            } catch (e) {
+                console.error("Error removing document: ", e);
+                showMessageBox("Error al eliminar la prueba. Inténtalo de nuevo.");
+            }
+        }
+
+        // Fetch tests from Firestore in real-time
+        function fetchTests() {
+            if (!isAuthReady || !db) {
+                console.log("Database not ready, skipping fetch.");
+                return;
+            }
+
+            const testsRef = collection(db, `artifacts/${appId}/users/${userId}/tests`);
+            const q = query(testsRef); // No orderBy() as per instructions
+
+            onSnapshot(q, (querySnapshot) => {
+                const tests = [];
+                querySnapshot.forEach((doc) => {
+                    tests.push({ id: doc.id, ...doc.data() });
+                });
+
+                displayTests(tests);
+            }, (error) => {
+                console.error("Error getting real-time updates:", error);
+                showMessageBox("Error al cargar las pruebas. Por favor, recarga la página.");
+            });
+        }
+
+        // Display tests on the calendar grid
+        function displayTests(tests) {
+            // Clear existing tests from calendar UI
+            document.querySelectorAll('[id^="tests-day-"]').forEach(el => el.innerHTML = '');
+            
+            // Loop through each test and add it to the corresponding day cell
+            tests.forEach(test => {
+                const testDate = new Date(test.date + 'T00:00:00'); // Ensure date is in local time
+                const year = testDate.getFullYear();
+                const month = testDate.getMonth();
+                const day = testDate.getDate();
+
+                // Check if the test is in the current year and one of the displayed months
+                if (year === 2025 && month >= 8 && month <= 11) {
+                    const dayTestsContainer = document.getElementById(`tests-day-${day}-${month}`);
+                    if (dayTestsContainer) {
+                        const testEl = document.createElement('div');
+                        testEl.className = "bg-blue-200 text-blue-800 text-xs font-semibold rounded-lg px-2 py-1 truncate relative group cursor-pointer";
+                        testEl.innerHTML = `
+                            <p class="truncate">${test.name}</p>
+                            <button class="absolute top-0 right-0 m-1 w-4 h-4 bg-red-500 rounded-full text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 transform scale-0 group-hover:scale-100" data-id="${test.id}">
+                                &times;
+                            </button>
+                        `;
+                        dayTestsContainer.appendChild(testEl);
+
+                        // Add event listener for the delete button
+                        testEl.querySelector('button').addEventListener('click', (e) => {
+                            e.stopPropagation(); // Prevent the day cell click
+                            const docId = e.target.dataset.id;
+                            if (docId) {
+                                deleteTest(docId);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+
+        // Event listener for form submission
+        addTestForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const testName = testNameInput.value.trim();
+            const testDate = testDateInput.value;
+
+            if (testName && testDate) {
+                // Validate that the date is in 2025 and within the displayed months
+                const dateParts = testDate.split('-');
+                const year = parseInt(dateParts[0]);
+                const month = parseInt(dateParts[1]);
+                if (year !== 2025 || month < 9 || month > 12) {
+                    showMessageBox("Por favor, selecciona una fecha entre septiembre y diciembre de 2025.");
+                    return;
+                }
+                
+                await addTest(testName, testDate);
+                testNameInput.value = '';
+                testDateInput.value = '';
+            } else {
+                showMessageBox("Por favor, completa todos los campos.");
+            }
+        });
+
+        // Initialize the app on window load
+        window.onload = function() {
+            renderMultiMonthCalendar();
+            initializeAppAndAuth();
+        };
+
+    </script>
+
+</body>
+</html>
